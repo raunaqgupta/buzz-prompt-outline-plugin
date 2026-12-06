@@ -249,15 +249,16 @@ export function apply(ctx) {
       title: `Prompts that produced ${kind.label.toLowerCase()}s`,
       style: {
         display: "inline-flex", alignItems: "center", gap: 4,
-        border: "1px solid var(--border-standard)", borderRadius: 999, padding: "2px 8px",
-        fontSize: 12, cursor: "pointer", whiteSpace: "nowrap",
-        color: active ? "var(--text-control-selected)" : "var(--text-secondary)",
-        background: active ? "var(--surface-control-selected)" : "transparent",
+        border: `1px solid ${active ? "var(--affordance-accent-prominent)" : "var(--border-standard)"}`,
+        borderRadius: 999, padding: "2px 8px",
+        fontSize: 12, fontWeight: active ? 600 : 400, cursor: "pointer", whiteSpace: "nowrap",
+        color: active ? "var(--text-on-accent)" : "var(--text-secondary)",
+        background: active ? "var(--affordance-accent-prominent)" : "transparent",
       },
     },
       h("svg", { width: "0.75rem", height: "0.75rem", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-        strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false" },
-        kind.paths.map((d) => h("path", { key: d, d }))),
+        strokeWidth: active ? 2.5 : 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false" },
+        (active ? ["M5 12l5 5l10 -10"] : kind.paths).map((d) => h("path", { key: d, d }))),
       `${kind.label} ${count}`);
   }
 
