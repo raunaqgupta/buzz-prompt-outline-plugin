@@ -48,23 +48,30 @@ const ICON_PATHS = [
 // Artifact kinds, matching the Artifacts plugin's rules. Order is display order.
 const KINDS = [
   { id: "image", label: "Image", paths: ["M15 8h.01", "M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z", "M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5", "M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"] },
+  { id: "audio", label: "Audio", paths: ["M15 8a5 5 0 0 1 0 8", "M17.7 5a9 9 0 0 1 0 14", "M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5"] },
   { id: "video", label: "Video", paths: ["M15 10l4.553 -2.276a1 1 0 0 1 1.447 .894v6.764a1 1 0 0 1 -1.447 .894l-4.553 -2.276v-4z", "M3 8a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2z"] },
   { id: "doc", label: "Document", paths: ["M14 3v4a1 1 0 0 0 1 1h4", "M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z", "M9 9l1 0", "M9 13l6 0", "M9 17l6 0"] },
   { id: "diagram", label: "Diagram", paths: ["M3 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M15 9a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M9 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z"] },
   { id: "code", label: "Code", paths: ["M7 8l-4 4l4 4", "M17 8l4 4l-4 4", "M14 4l-4 16"] },
-  { id: "file", label: "File", paths: ["M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5"] },
+  { id: "other", label: "Other", paths: ["M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5"] },
 ];
 const CODE_MIN_LINES = 12;
-const TEXT_FILE = /\.(md|markdown|mdx|txt|csv|json|ya?ml|log)$/i;
+const IMAGE_FILE = /\.(svg|png|jpe?g|gif|webp|avif|heic|bmp|ico|tiff?)$/i;
+const AUDIO_FILE = /\.(mp3|m4a|wav|aac|ogg|oga|opus|flac)$/i;
+const VIDEO_FILE = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
+const DOC_FILE = /\.(md|markdown|mdx|txt|csv|json|ya?ml|log|pdf)$/i;
 
 /** The artifact kinds one message carries, as a list of kind ids. */
 function artifactKindsOf(row) {
   const out = [];
   for (const a of row.attachments || []) {
-    if (a.voiceNote || a.kind === "audio") continue;
-    if (a.kind === "image" || a.kind === "video") out.push(a.kind);
-    else if (TEXT_FILE.test(a.name || a.url || "") || (a.mime && a.mime.startsWith("text/"))) out.push("doc");
-    else out.push("file");
+    const mime = a.mime || "";
+    const name = a.name || a.url || "";
+    if (a.kind === "image" || mime.startsWith("image/") || IMAGE_FILE.test(name)) out.push("image");
+    else if (a.voiceNote || a.kind === "audio" || mime.startsWith("audio/") || AUDIO_FILE.test(name)) out.push("audio");
+    else if (a.kind === "video" || mime.startsWith("video/") || VIDEO_FILE.test(name)) out.push("video");
+    else if (DOC_FILE.test(name) || mime.startsWith("text/") || mime === "application/pdf") out.push("doc");
+    else out.push("other");
   }
   const text = row.sourceContent || row.content || "";
   if (row.audience === "details" && text.trim()) out.push("doc");
