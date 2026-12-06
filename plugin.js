@@ -45,6 +45,88 @@ const ICON_PATHS = [
   "M6 10v-6l-2 2",
 ];
 
+// Artifact kinds, matching the Artifacts plugin's rules. Order is display order.
+const KINDS = [
+  { id: "image", label: "Image", paths: ["M15 8h.01", "M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z", "M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5", "M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"] },
+  { id: "video", label: "Video", paths: ["M15 10l4.553 -2.276a1 1 0 0 1 1.447 .894v6.764a1 1 0 0 1 -1.447 .894l-4.553 -2.276v-4z", "M3 8a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2z"] },
+  { id: "doc", label: "Document", paths: ["M14 3v4a1 1 0 0 0 1 1h4", "M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2z", "M9 9l1 0", "M9 13l6 0", "M9 17l6 0"] },
+  { id: "diagram", label: "Diagram", paths: ["M3 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M15 9a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M9 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z"] },
+  { id: "code", label: "Code", paths: ["M7 8l-4 4l4 4", "M17 8l4 4l-4 4", "M14 4l-4 16"] },
+  { id: "file", label: "File", paths: ["M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5"] },
+];
+const CODE_MIN_LINES = 12;
+const TEXT_FILE = /\.(md|markdown|mdx|txt|csv|json|ya?ml|log)$/i;
+
+/** The artifact kinds one message carries, as a list of kind ids. */
+function artifactKindsOf(row) {
+  const out = [];
+  for (const a of row.attachments || []) {
+    if (a.voiceNote || a.kind === "audio") continue;
+    if (a.kind === "image" || a.kind === "video") out.push(a.kind);
+    else if (TEXT_FILE.test(a.name || a.url || "") || (a.mime && a.mime.startsWith("text/"))) out.push("doc");
+    else out.push("file");
+  }
+  const text = row.sourceContent || row.content || "";
+  if (row.audience === "details" && text.trim()) out.push("doc");
+  const fence = /(^|\n)(`{3,}|~{3,})([^\n`]*)\n([\s\S]*?)\n\2[ \t]*(?=\n|$)/g;
+  let m;
+  while ((m = fence.exec(text))) {
+    const lang = (m[3] || "").trim().split(/\s+/)[0].toLowerCase();
+    if (lang === "mermaid" || lang === "buzz-chart") out.push("diagram");
+    else if (lang === "md" || lang === "markdown") out.push("doc");
+    else if (m[4].split("\n").length >= CODE_MIN_LINES) out.push("code");
+  }
+  return out;
+}
+
+const timeOf = (row) => row.createdAtMs ?? row.createdAt * 1000;
+
+/**
+ * Your prompts, oldest first, each with the artifacts the replies to it made.
+ * A reply belongs to the prompt its signed `request` names; otherwise to your
+ * latest earlier prompt in the same thread (or at the top level).
+ */
+function promptsOf(rows, viewer, channelId) {
+  const sorted = rows
+    .filter((row) => !row.channelId || row.channelId === channelId)
+    .slice()
+    .sort((a, b) => timeOf(a) - timeOf(b));
+  const prompts = [];
+  const byId = new Map();
+  const lastIn = new Map();
+  for (const row of sorted) {
+    const scope = row.threadRootId || "";
+    if (row.authorId === viewer) {
+      const item = {
+        id: row.id,
+        n: prompts.length + 1,
+        at: timeOf(row),
+        threadRootId: row.threadRootId,
+        failed: row.delivery === "failed",
+        preview: previewOf(row),
+        full: fullText(row),
+        artifacts: new Map(),
+      };
+      prompts.push(item);
+      byId.set(row.id, item);
+      lastIn.set(scope, item);
+      // A thread opened on a prompt continues it.
+      lastIn.set(row.id, lastIn.get(row.id) || item);
+      continue;
+    }
+    const kinds = artifactKindsOf(row);
+    if (!kinds.length) continue;
+    const owner = (row.request && byId.get(row.request)) || lastIn.get(scope);
+    if (!owner) continue;
+    for (const kind of kinds) {
+      const entry = owner.artifacts.get(kind);
+      if (entry) entry.count++;
+      else owner.artifacts.set(kind, { count: 1, messageId: row.id, threadRootId: row.threadRootId });
+    }
+  }
+  return prompts;
+}
+
 export function apply(ctx) {
   const React = ctx.react;
   const h = React.createElement;
@@ -92,7 +174,7 @@ export function apply(ctx) {
     }, h("span", { className: "buzz-button-label" }, h(ListIcon, { size: 16 })));
   }
 
-  function Row({ item, numbered, active, onJump }) {
+  function Row({ item, numbered, active, onJump, onArtifact }) {
     const [hover, setHover] = React.useState(false);
     return h("button", {
       type: "button",
@@ -115,9 +197,26 @@ export function apply(ctx) {
       h("span", { style: { fontSize: 13, lineHeight: 1.4, display: "-webkit-box", WebkitLineClamp: 2,
         WebkitBoxOrient: "vertical", overflow: "hidden", wordBreak: "break-word" } },
         item.preview.length > PREVIEW_CHARS ? `${item.preview.slice(0, PREVIEW_CHARS - 1)}…` : item.preview),
-      h("span", { style: { fontSize: 11, color: "var(--text-tertiary)" } },
-        when(item.at) + (item.threadRootId ? " · in thread" : "") + (item.failed ? " · not sent" : "")),
+      h("span", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, fontSize: 11, color: "var(--text-tertiary)" } },
+        h("span", null, when(item.at) + (item.threadRootId ? " · in thread" : "") + (item.failed ? " · not sent" : "")),
+        KINDS.filter((k) => item.artifacts.has(k.id)).map((k) =>
+          h(ArtifactBadge, { key: k.id, kind: k, entry: item.artifacts.get(k.id), onOpen: onArtifact }))),
     );
+  }
+
+  function ArtifactBadge({ kind, entry, onOpen }) {
+    const label = `${entry.count} ${kind.label.toLowerCase()}${entry.count > 1 ? "s" : ""}`;
+    return h("span", {
+      role: "button", tabIndex: 0, title: `${label}: show the first one`, "aria-label": `${label}: show the first one`,
+      onClick: (e) => { e.stopPropagation(); onOpen(entry); },
+      onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onOpen(entry); } },
+      style: { display: "inline-flex", alignItems: "center", gap: 2, padding: "1px 4px", borderRadius: 4,
+        color: "var(--text-secondary)", background: "var(--surface-inset)", cursor: "pointer" },
+    },
+      h("svg", { width: "0.75rem", height: "0.75rem", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false" },
+        kind.paths.map((d) => h("path", { key: d, d }))),
+      entry.count > 1 && h("span", { style: { fontSize: 10, fontVariantNumeric: "tabular-nums" } }, entry.count));
   }
 
   // Reads the chat's whole history ahead of the reader, so the outline covers
@@ -154,20 +253,7 @@ export function apply(ctx) {
     const [activeId, setActiveId] = React.useState(null);
     const listRef = React.useRef(null);
 
-    const items = React.useMemo(() => {
-      const mine = win.rows.filter((row) =>
-        row.authorId === viewer && (!row.channelId || row.channelId === channelId));
-      mine.sort((a, b) => (a.createdAtMs ?? a.createdAt * 1000) - (b.createdAtMs ?? b.createdAt * 1000));
-      return mine.map((row, i) => ({
-        id: row.id,
-        n: i + 1,
-        at: row.createdAtMs ?? row.createdAt * 1000,
-        threadRootId: row.threadRootId,
-        failed: row.delivery === "failed",
-        preview: previewOf(row),
-        full: fullText(row),
-      }));
-    }, [win.rows, viewer, channelId]);
+    const items = React.useMemo(() => promptsOf(win.rows, viewer, channelId), [win.rows, viewer, channelId]);
 
     const q = query.trim().toLowerCase();
     const shown = q ? items.filter((i) => i.full.toLowerCase().includes(q)) : items;
@@ -183,15 +269,13 @@ export function apply(ctx) {
       pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
     };
 
-    const jump = (item) => {
-      setActiveId(item.id);
-      ctx.navigation.open({
-        version: 1, kind: "conversation",
-        scope: { viewer, communityOrigin: state.origin || "" },
-        channelId, messageId: item.id,
-        ...(item.threadRootId ? { threadRootId: item.threadRootId } : {}),
-      });
-    };
+    const open = (messageId, threadRootId) => ctx.navigation.open({
+      version: 1, kind: "conversation",
+      scope: { viewer, communityOrigin: state.origin || "" },
+      channelId, messageId,
+      ...(threadRootId ? { threadRootId } : {}),
+    });
+    const jump = (item) => { setActiveId(item.id); open(item.id, item.threadRootId); };
 
     const count = `${items.length} prompt${items.length === 1 ? "" : "s"}`;
     const status = history === "reading"
@@ -221,7 +305,8 @@ export function apply(ctx) {
           "You haven't sent a prompt in this chat yet."),
         items.length > 0 && !shown.length && h("p", { style: { ...muted, fontSize: 13 } },
           "No prompt matches that search."),
-        shown.map((item) => h(Row, { key: item.id, item, numbered, active: item.id === activeId, onJump: () => jump(item) })),
+        shown.map((item) => h(Row, { key: item.id, item, numbered, active: item.id === activeId, onJump: () => jump(item),
+          onArtifact: (entry) => { setActiveId(item.id); open(entry.messageId, entry.threadRootId); } })),
       ),
     );
   }
