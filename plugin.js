@@ -56,6 +56,9 @@ const KINDS = [
   { id: "other", label: "Other", paths: ["M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5 -6.5a3 3 0 0 0 -6 -6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5 -6.5"] },
 ];
 const CODE_MIN_LINES = 12;
+const IMAGE_FILE = /\.(svg|png|jpe?g|gif|webp|avif|heic|bmp|ico|tiff?)$/i;
+const AUDIO_FILE = /\.(mp3|m4a|wav|aac|ogg|oga|opus|flac)$/i;
+const VIDEO_FILE = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
 const DOC_FILE = /\.(md|markdown|mdx|txt|csv|json|ya?ml|log|pdf)$/i;
 
 /** The artifact kinds one message carries, as a list of kind ids. */
@@ -63,10 +66,11 @@ function artifactKindsOf(row) {
   const out = [];
   for (const a of row.attachments || []) {
     const mime = a.mime || "";
-    if (a.kind === "image" || mime.startsWith("image/")) out.push("image");
-    else if (a.voiceNote || a.kind === "audio" || mime.startsWith("audio/")) out.push("audio");
-    else if (a.kind === "video" || mime.startsWith("video/")) out.push("video");
-    else if (DOC_FILE.test(a.name || a.url || "") || mime.startsWith("text/") || mime === "application/pdf") out.push("doc");
+    const name = a.name || a.url || "";
+    if (a.kind === "image" || mime.startsWith("image/") || IMAGE_FILE.test(name)) out.push("image");
+    else if (a.voiceNote || a.kind === "audio" || mime.startsWith("audio/") || AUDIO_FILE.test(name)) out.push("audio");
+    else if (a.kind === "video" || mime.startsWith("video/") || VIDEO_FILE.test(name)) out.push("video");
+    else if (DOC_FILE.test(name) || mime.startsWith("text/") || mime === "application/pdf") out.push("doc");
     else out.push("other");
   }
   const text = row.sourceContent || row.content || "";
