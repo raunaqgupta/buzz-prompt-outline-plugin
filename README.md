@@ -5,6 +5,6 @@ message you sent in that chat, numbered and oldest first, so you can scan a sess
 
 - Click a prompt to jump to it in the chat (thread replies open their thread).
 - Type in the filter box to narrow the list; Enter jumps to the first match.
-- **Show earlier prompts** reads further back in the chat's history.
+- Opening the outline reads the whole chat, so numbers and search cover the entire session. A chat longer than Buzz holds in memory (about 8 MB) shows bullets instead and says the list is partial.
 
-It lists what the chat has loaded: top-level messages, plus any thread replies in that history.
+Thread replies are included when they are in the chat's history.

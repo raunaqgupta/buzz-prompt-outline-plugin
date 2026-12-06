@@ -5,6 +5,7 @@
 export const inject = ["react", "panels", "relay", "navigation"];
 
 const PREVIEW_CHARS = 140;
+const PAGE_ROWS = 200;
 
 /** One readable line from a message's Markdown. */
 function previewOf(row) {
@@ -91,7 +92,7 @@ export function apply(ctx) {
     }, h("span", { className: "buzz-button-label" }, h(ListIcon, { size: 16 })));
   }
 
-  function Row({ item, active, onJump }) {
+  function Row({ item, numbered, active, onJump }) {
     const [hover, setHover] = React.useState(false);
     return h("button", {
       type: "button",
@@ -108,8 +109,9 @@ export function apply(ctx) {
         background: active || hover ? "var(--affordance-subtle-hover)" : "transparent",
       },
     },
-      h("span", { style: { gridRow: "1 / span 2", minWidth: 22, fontSize: 11, fontWeight: 600,
-        color: "var(--text-tertiary)", fontVariantNumeric: "tabular-nums", paddingTop: 2 } }, item.n),
+      h("span", { style: { gridRow: "1 / span 2", minWidth: numbered ? 22 : 10, fontSize: numbered ? 11 : 13,
+        fontWeight: 600, color: "var(--text-tertiary)", fontVariantNumeric: "tabular-nums",
+        paddingTop: numbered ? 2 : 0, lineHeight: numbered ? undefined : 1.4 } }, numbered ? item.n : "•"),
       h("span", { style: { fontSize: 13, lineHeight: 1.4, display: "-webkit-box", WebkitLineClamp: 2,
         WebkitBoxOrient: "vertical", overflow: "hidden", wordBreak: "break-word" } },
         item.preview.length > PREVIEW_CHARS ? `${item.preview.slice(0, PREVIEW_CHARS - 1)}…` : item.preview),
@@ -118,10 +120,36 @@ export function apply(ctx) {
     );
   }
 
+  // Reads the chat's whole history ahead of the reader, so the outline covers
+  // the entire session. Ahead reads never move the chat view. Buzz holds about
+  // 8 MB of history per chat; past that, reads stop and the outline is partial.
+  // Returns "reading", "complete" or "partial".
+  function useWholeHistory(session, channelId, win) {
+    const asked = React.useRef(-1);
+    const [stalled, setStalled] = React.useState(false);
+    const complete = !win.hasMore;
+    const blocked = stalled || win.historyLimited || win.hasNewer || !!session.channels.cachedOnly;
+    React.useEffect(() => {
+      if (complete || blocked || win.loadingOlder || win.status === "loading") return;
+      if (asked.current === win.rows.length) { setStalled(true); return; }
+      asked.current = win.rows.length;
+      try { session.channels.loadOlder(channelId, PAGE_ROWS, true); } catch { setStalled(true); return; }
+      // A read the store declines changes nothing, so check back.
+      const t = setTimeout(() => {
+        const now = session.channels.window(channelId);
+        if (!now.loadingOlder && now.hasMore && now.rows.length === asked.current) setStalled(true);
+      }, 4000);
+      return () => clearTimeout(t);
+    }, [complete, blocked, win.loadingOlder, win.status, win.rows.length]);
+    return complete ? "complete" : blocked ? "partial" : "reading";
+  }
+
   function Outline({ state, channelId }) {
     const session = state.session;
     const viewer = state.viewer || "";
     const win = useWindow(session, channelId);
+    const history = useWholeHistory(session, channelId, win);
+    const numbered = history === "complete";
     const [query, setQuery] = React.useState("");
     const [activeId, setActiveId] = React.useState(null);
     const listRef = React.useRef(null);
@@ -165,31 +193,35 @@ export function apply(ctx) {
       });
     };
 
-    const older = () => { try { session.channels.loadOlder(channelId, 100, true); } catch {} };
+    const count = `${items.length} prompt${items.length === 1 ? "" : "s"}`;
+    const status = history === "reading"
+      ? `Reading the whole chat… ${count} so far`
+      : history === "partial"
+        ? `${count} from the most recent part of this chat. It's too long for Buzz to hold in full, so older prompts are left out.`
+        : null;
+    const muted = { color: "var(--text-secondary)", fontSize: 12, margin: 0 };
 
     return h("div", { style: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0 } },
-      h("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "8px var(--space-panel-inset, 12px)",
+      h("div", { style: { display: "grid", gap: 6, padding: "8px var(--space-panel-inset, 12px)",
         borderBottom: "1px solid var(--border-standard)" } },
         h("input", {
-          type: "search", value: query, placeholder: `Filter ${items.length} prompt${items.length === 1 ? "" : "s"}…`,
-          "aria-label": "Filter prompts", onChange: (e) => setQuery(e.target.value),
+          type: "search", value: query,
+          placeholder: numbered ? `Search ${count}…` : "Search prompts…",
+          "aria-label": "Search prompts", onChange: (e) => setQuery(e.target.value),
           onKeyDown: (e) => { if (e.key === "Enter" && shown.length) jump(shown[0]); },
-          style: { flex: 1, minWidth: 0, fontSize: 13, padding: "5px 8px", borderRadius: 6,
+          style: { minWidth: 0, fontSize: 13, padding: "5px 8px", borderRadius: 6,
             border: "1px solid var(--border-standard)", background: "transparent", color: "var(--text-primary)" },
-        })),
+        }),
+        status && h("p", { role: "status", style: muted }, status),
+        q && h("p", { style: muted }, `${shown.length} of ${count} match`)),
       h("div", { ref: listRef, onScroll,
         style: { flex: 1, minHeight: 0, overflow: "auto", padding: "6px var(--space-panel-inset, 12px)",
           display: "grid", gap: 2, alignContent: "start" } },
-        win.hasMore && !q && h("div", { style: { padding: "4px 0 8px" } },
-          h("button", { type: "button", onClick: older, disabled: win.loadingOlder,
-            style: { border: "1px solid var(--border-standard)", borderRadius: 6, padding: "4px 10px", fontSize: 12,
-              background: "transparent", color: "var(--text-secondary)", cursor: win.loadingOlder ? "default" : "pointer" } },
-            win.loadingOlder ? "Loading earlier messages…" : "Show earlier prompts")),
-        !items.length && h("p", { style: { color: "var(--text-secondary)", fontSize: 13 } },
-          win.status === "loading" ? "Reading this chat…" : "You haven't sent a prompt in the loaded part of this chat."),
-        items.length > 0 && !shown.length && h("p", { style: { color: "var(--text-secondary)", fontSize: 13 } },
-          "No prompt matches that filter."),
-        shown.map((item) => h(Row, { key: item.id, item, active: item.id === activeId, onJump: () => jump(item) })),
+        !items.length && history !== "reading" && h("p", { style: { ...muted, fontSize: 13 } },
+          "You haven't sent a prompt in this chat yet."),
+        items.length > 0 && !shown.length && h("p", { style: { ...muted, fontSize: 13 } },
+          "No prompt matches that search."),
+        shown.map((item) => h(Row, { key: item.id, item, numbered, active: item.id === activeId, onJump: () => jump(item) })),
       ),
     );
   }
