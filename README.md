@@ -9,3 +9,8 @@ message you sent in that chat, numbered and oldest first, so you can scan a sess
 - Opening the outline reads the whole chat, so numbers and search cover the entire session. A chat longer than Buzz holds in memory (about 8 MB) shows bullets instead and says the list is partial.
 
 Thread replies are included when they are in the chat's history.
+
+## Install
+
+In Buzz: **Settings → Plugins → Manage plugins → Add**, then add from Git with
+`raunaqgupta/buzz-prompt-outline-plugin`. Or ask your Buzz agent to install it from that repository.
