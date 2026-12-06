@@ -1,0 +1,6 @@
+{
+  "id": "raunaq.prompt-outline",
+  "name": "Prompt outline",
+  "apiVersion": 1,
+  "description": "A header button in every chat that lists the prompts you sent there, so you can scan them and jump to any one."
+}
