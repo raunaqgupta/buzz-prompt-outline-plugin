@@ -243,6 +243,25 @@ export function apply(ctx) {
     return complete ? "complete" : blocked ? "partial" : "reading";
   }
 
+  function KindChip({ kind, count, active, onClick }) {
+    return h("button", {
+      type: "button", onClick, "aria-pressed": active,
+      title: `Prompts that produced ${kind.label.toLowerCase()}s`,
+      style: {
+        display: "inline-flex", alignItems: "center", gap: 4,
+        border: `1px solid ${active ? "var(--affordance-accent-prominent)" : "var(--border-standard)"}`,
+        borderRadius: 999, padding: "2px 8px",
+        fontSize: 12, fontWeight: active ? 600 : 400, cursor: "pointer", whiteSpace: "nowrap",
+        color: active ? "var(--text-on-accent)" : "var(--text-secondary)",
+        background: active ? "var(--affordance-accent-prominent)" : "transparent",
+      },
+    },
+      h("svg", { width: "0.75rem", height: "0.75rem", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        strokeWidth: active ? 2.5 : 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false" },
+        (active ? ["M5 12l5 5l10 -10"] : kind.paths).map((d) => h("path", { key: d, d }))),
+      `${kind.label} ${count}`);
+  }
+
   function Outline({ state, channelId }) {
     const session = state.session;
     const viewer = state.viewer || "";
@@ -250,20 +269,36 @@ export function apply(ctx) {
     const history = useWholeHistory(session, channelId, win);
     const numbered = history === "complete";
     const [query, setQuery] = React.useState("");
+    const [kinds, setKinds] = React.useState(() => new Set());
+    const toggleKind = (id) => setKinds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
     const [activeId, setActiveId] = React.useState(null);
     const listRef = React.useRef(null);
 
     const items = React.useMemo(() => promptsOf(win.rows, viewer, channelId), [win.rows, viewer, channelId]);
 
     const q = query.trim().toLowerCase();
-    const shown = q ? items.filter((i) => i.full.toLowerCase().includes(q)) : items;
+    // Prompts per artifact kind, for the chips; a kind no prompt produced gets no chip.
+    const kindCounts = React.useMemo(() => {
+      const c = new Map();
+      for (const i of items) for (const k of i.artifacts.keys()) c.set(k, (c.get(k) || 0) + 1);
+      return c;
+    }, [items]);
+    const filtering = !!q || kinds.size > 0;
+    const shown = filtering
+      ? items.filter((i) => (!q || i.full.toLowerCase().includes(q)) &&
+          (!kinds.size || [...kinds].some((k) => i.artifacts.has(k))))
+      : items;
 
     // Open at the newest prompt; keep following new ones while you're at the bottom.
     const pinned = React.useRef(true);
     React.useLayoutEffect(() => {
       const el = listRef.current;
-      if (el && pinned.current && !q) el.scrollTop = el.scrollHeight;
-    }, [items.length, q]);
+      if (el && pinned.current && !filtering) el.scrollTop = el.scrollHeight;
+    }, [items.length, filtering]);
     const onScroll = (e) => {
       const el = e.currentTarget;
       pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
@@ -297,14 +332,21 @@ export function apply(ctx) {
             border: "1px solid var(--border-standard)", background: "transparent", color: "var(--text-primary)" },
         }),
         status && h("p", { role: "status", style: muted }, status),
-        q && h("p", { style: muted }, `${shown.length} of ${count} match`)),
+        kindCounts.size > 0 && h("div", { role: "group", "aria-label": "Show prompts that produced",
+          style: { display: "flex", flexWrap: "wrap", gap: 6 } },
+          KINDS.filter((k) => kindCounts.has(k.id)).map((k) =>
+            h(KindChip, { key: k.id, kind: k, count: kindCounts.get(k.id), active: kinds.has(k.id), onClick: () => toggleKind(k.id) })),
+          kinds.size > 0 && h("button", { type: "button", onClick: () => setKinds(new Set()),
+            style: { border: "none", background: "transparent", padding: "2px 4px", fontSize: 12, cursor: "pointer",
+              color: "var(--text-link)" } }, "Clear")),
+        filtering && h("p", { style: muted }, `${shown.length} of ${count} match`)),
       h("div", { ref: listRef, onScroll,
         style: { flex: 1, minHeight: 0, overflow: "auto", padding: "6px var(--space-panel-inset, 12px)",
           display: "grid", gap: 2, alignContent: "start" } },
         !items.length && history !== "reading" && h("p", { style: { ...muted, fontSize: 13 } },
           "You haven't sent a prompt in this chat yet."),
         items.length > 0 && !shown.length && h("p", { style: { ...muted, fontSize: 13 } },
-          "No prompt matches that search."),
+          kinds.size ? "No prompt matches these filters." : "No prompt matches that search."),
         shown.map((item) => h(Row, { key: item.id, item, numbered, active: item.id === activeId, onJump: () => jump(item),
           onArtifact: (entry) => { setActiveId(item.id); open(entry.messageId, entry.threadRootId); } })),
       ),
